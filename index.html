@@ -1,0 +1,1389 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Создание схемы стройплощадки</title>
+    <!-- Tailwind CSS CDN для стилей -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet.js CSS и JS для карты (только для Шага 1) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- html2canvas для создания снимка экрана и изображения таблицы -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <!-- jsPDF для создания PDF-файлов -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f3f4f6;
+        }
+        /* Стили для контейнера карты */
+        #map {
+            width: 100%;
+            height: 780px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        /* Стили для холста (canvas) */
+        .drawing-canvas {
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            cursor: crosshair; /* Курсор для рисования */
+        }
+        /* Стили для контейнера инструментов */
+        #tools-panel, #restoration-panel {
+            min-width: 320px;
+            max-width: 320px;
+            border-radius: 12px;
+        }
+        .step-container {
+            display: none;
+        }
+        .active-step {
+            display: block;
+        }
+        /* Стили для таблицы графика */
+        .schedule-table-container {
+            border: 1px solid #000;
+            padding: 1rem;
+            background-color: #fff;
+            position: relative;
+        }
+        .schedule-table-container .header {
+            text-align: center;
+            font-size: 2rem;
+            font-weight: bold;
+            margin-bottom: 1rem;
+        }
+        .schedule-table-container table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed; /* Фиксируем ширину столбцов */
+        }
+        .schedule-table-container th,
+        .schedule-table-container td {
+            border: 1px solid #000;
+            padding: 1rem;
+            word-wrap: break-word; /* Перенос слов для длинных названий */
+            font-size: 1.25rem;
+        }
+        /* Задаем ширину для столбцов */
+        .schedule-table-container th:nth-child(1),
+        .schedule-table-container td:nth-child(1) {
+            width: 5%;
+        }
+        .schedule-table-container th:nth-child(2),
+        .schedule-table-container td:nth-child(2) {
+            width: 35%; /* Уменьшаем ширину для наименования работ */
+        }
+        .schedule-table-container th:nth-child(3),
+        .schedule-table-container td:nth-child(3) {
+            width: 20%; /* Новый столбец для объемов */
+        }
+        .schedule-table-container th:nth-child(4),
+        .schedule-table-container td:nth-child(4),
+        .schedule-table-container th:nth-child(5),
+        .schedule-table-container td:nth-child(5) {
+            width: 20%; /* Ширина для дат */
+        }
+
+        .schedule-table-container th {
+            background-color: #f3f4f6;
+            font-weight: bold;
+            font-size: 1.5rem;
+        }
+        .schedule-table-container .stamp {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            text-align: right;
+            line-height: 1.5;
+            font-size: 1rem;
+        }
+        /* Стили для текстовых полей, чтобы они выглядели как текст, но были редактируемыми */
+        .schedule-table-container input {
+            border: none;
+            background: transparent;
+            outline: none;
+            width: 100%;
+        }
+        /* Общее увеличение шрифтов для UI элементов */
+        h1 { font-size: 2.25rem; }
+        h2 { font-size: 1.75rem; }
+        p, label, button, input { font-size: 1.1rem; }
+    </style>
+</head>
+<body class="bg-gray-100 p-8 flex flex-col items-center">
+
+    <!-- Шаг 1: Выбор области на карте и создание снимка -->
+    <div id="step-1" class="step-container active-step w-full max-w-7xl">
+        <div class="flex flex-col items-center">
+            <h1 class="text-3xl font-bold mb-6 text-gray-800">Шаг 1: Выберите область и сделайте снимок</h1>
+            <div id="map" class="w-full h-[780px]"></div>
+            <div class="mt-6 flex flex-col md:flex-row gap-4">
+                <button id="capture-map-btn" class="px-8 py-3 bg-blue-600 text-white font-semibold rounded-full shadow-lg hover:bg-blue-700 transition duration-300 transform hover:scale-105">
+                    Сделать снимок карты
+                </button>
+                <label for="upload-screenshot-input" class="px-8 py-3 bg-gray-500 text-white font-semibold rounded-full shadow-lg hover:bg-gray-600 transition duration-300 transform hover:scale-105 cursor-pointer text-center">
+                    Использовать свой снимок
+                </label>
+                <input type="file" id="upload-screenshot-input" accept="image/*" class="hidden">
+            </div>
+        </div>
+    </div>
+
+    <!-- Шаг 2: Рисование на снимке -->
+    <div id="step-2" class="step-container w-full max-w-7xl">
+        <div class="flex flex-col md:flex-row gap-8">
+            <div class="flex-grow">
+                <h1 class="text-3xl font-bold mb-4 text-gray-800">Шаг 2: Нанесите объекты на план</h1>
+                <canvas id="drawing-canvas" class="drawing-canvas"></canvas>
+            </div>
+            <div id="tools-panel" class="bg-white p-6 shadow-lg rounded-xl flex flex-col gap-4">
+                <h2 class="text-2xl font-semibold mb-2 text-gray-700">Инструменты для рисования:</h2>
+                <!-- Выбор типа фигуры -->
+                <div class="flex flex-wrap gap-2 mb-4">
+                    <button class="shape-btn px-4 py-2 rounded-lg text-sm font-semibold bg-gray-200 hover:bg-gray-300 transition" data-shape="polygon">Полигон</button>
+                    <button class="shape-btn px-4 py-2 rounded-lg text-sm font-semibold bg-gray-200 hover:bg-gray-300 transition" data-shape="polyline">Линия</button>
+                    <button class="shape-btn px-4 py-2 rounded-lg text-sm font-semibold bg-gray-200 hover:bg-gray-300 transition" data-shape="marker">Точка</button>
+                </div>
+
+                <h2 class="text-xl font-semibold text-gray-700">Выберите тип объекта:</h2>
+                <!-- Три отдельных выпадающих списка для каждого типа работ -->
+                <div>
+                    <label for="construction-select" class="block text-sm font-medium text-gray-600">Строительные работы</label>
+                    <select id="construction-select" class="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-2"></select>
+                </div>
+                <div>
+                    <label for="earthworks-select" class="block text-sm font-medium text-gray-600">Земляные работы</label>
+                    <select id="earthworks-select" class="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-2"></select>
+                </div>
+                <div>
+                    <label for="fences-select" class="block text-sm font-medium text-gray-600">Ограждения</label>
+                    <select id="fences-select" class="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-2"></select>
+                </div>
+                <!-- Новый выпадающий список для типов ограждений (скрыт по умолчанию) -->
+                <div id="fence-type-panel" class="hidden">
+                    <label for="fence-type-select" class="block text-sm font-medium text-gray-600">Тип ограждения:</label>
+                    <select id="fence-type-select" class="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-2"></select>
+                </div>
+                <!-- Панель для кастомных работ (скрыта по умолчанию) -->
+                <div id="other-custom-panel" class="hidden flex flex-col gap-2 p-2 bg-gray-100 rounded-lg">
+                    <input type="text" id="custom-name-input" placeholder="Введите название..." class="px-3 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <button id="save-custom-btn" class="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600">Сохранить</button>
+                </div>
+                
+                <div class="mt-6 flex flex-col gap-2">
+                    <button id="undo-btn" class="px-8 py-3 bg-yellow-500 text-white font-semibold rounded-full shadow-lg hover:bg-yellow-600 transition duration-300 transform hover:scale-105">
+                        Отменить последнее действие
+                    </button>
+                    <button id="step-2-to-3-btn" class="px-8 py-3 bg-green-600 text-white font-semibold rounded-full shadow-lg hover:bg-green-700 transition duration-300 transform hover:scale-105">
+                        Перейти к Шагу 3
+                    </button>
+                    <button id="back-to-step-1-btn" class="px-8 py-3 bg-gray-500 text-white font-semibold rounded-full shadow-lg hover:bg-gray-600 transition duration-300 transform hover:scale-105">
+                        Начать заново
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Шаг 3: Указание объемов -->
+    <div id="step-3" class="step-container w-full max-w-7xl">
+        <h1 class="text-3xl font-bold mb-6 text-gray-800">Шаг 3: Укажите объемы</h1>
+        <div class="bg-white p-6 rounded-xl shadow-lg mb-6">
+            <p class="text-gray-700 mb-4">Для каждого нанесенного объекта укажите объем работ и единицу измерения.</p>
+            <div id="object-list-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <!-- Сюда будет динамически добавляться список объектов -->
+            </div>
+        </div>
+        <div class="flex flex-col md:flex-row gap-4 justify-center">
+            <button id="back-to-step-2-btn" class="px-8 py-3 bg-gray-500 text-white font-semibold rounded-full shadow-lg hover:bg-gray-600 transition duration-300 transform hover:scale-105">
+                Назад к рисованию
+            </button>
+            <button id="step-3-to-4-btn" class="px-8 py-3 bg-green-600 text-white font-semibold rounded-full shadow-lg hover:bg-green-700 transition duration-300 transform hover:scale-105">
+                Перейти к Шагу 4
+            </button>
+        </div>
+    </div>
+    
+    <!-- Шаг 4: Утверждение и скачивание -->
+    <div id="step-4" class="step-container w-full max-w-7xl">
+        <h1 class="text-3xl font-bold mb-6 text-gray-800">Шаг 4: Подготовка к утверждению и скачивание</h1>
+        <div class="bg-white p-6 rounded-xl shadow-lg mb-6">
+            <h2 class="text-2xl font-semibold mb-4 text-gray-700">Данные для штампа:</h2>
+            <div class="flex flex-col gap-4">
+                <div>
+                    <label for="company-name-input" class="block text-sm font-medium text-gray-600">Название компании</label>
+                    <input type="text" id="company-name-input" class="w-full px-3 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="ООО 'СтройПроект'">
+                </div>
+                <div>
+                    <label for="signatory-input" class="block text-sm font-medium text-gray-600">Должность и ФИО</label>
+                    <input type="text" id="signatory-input" class="w-full px-3 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Ген. директор Иванов И.И.">
+                </div>
+            </div>
+        </div>
+        <div class="flex flex-col md:flex-row gap-4 justify-center">
+            <button id="back-to-step-3-btn" class="px-8 py-3 bg-gray-500 text-white font-semibold rounded-full shadow-lg hover:bg-gray-600 transition duration-300 transform hover:scale-105">
+                Назад к объемам
+            </button>
+            <button id="download-btn" class="px-8 py-3 bg-green-600 text-white font-semibold rounded-full shadow-lg hover:bg-green-700 transition duration-300 transform hover:scale-105">
+                Скачать план
+            </button>
+        </div>
+    </div>
+
+    <!-- Шаг 5: Схема восстановления благоустройства -->
+    <div id="step-5" class="step-container w-full max-w-7xl">
+        <div class="flex flex-col md:flex-row gap-8">
+            <div class="flex-grow">
+                <h1 class="text-3xl font-bold mb-4 text-gray-800">Шаг 5: Схема восстановления благоустройства</h1>
+                <canvas id="restoration-canvas" class="drawing-canvas"></canvas>
+            </div>
+            <div id="restoration-panel" class="bg-white p-6 shadow-lg rounded-xl flex flex-col gap-4">
+                <h2 class="text-2xl font-semibold mb-2 text-gray-700">Обозначения и объемы:</h2>
+                <!-- Фиксированная легенда и выбор объемов -->
+                <div class="bg-gray-50 p-4 rounded-lg shadow-sm flex flex-col gap-3">
+                    <div class="flex items-center gap-3">
+                        <div class="w-6 h-6 rounded-sm" style="background-color: #00e600;"></div>
+                        <h4 class="text-lg font-semibold text-gray-800">Восстановление благоустройства</h4>
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <label for="restoration-quantity" class="block text-sm font-medium text-gray-600">Объем:</label>
+                        <input type="number" id="restoration-quantity" class="w-full px-3 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Например: 120">
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <label for="restoration-units" class="block text-sm font-medium text-gray-600">Единицы измерения:</label>
+                        <select id="restoration-units" class="w-full p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            <option value="м²">м²</option>
+                            <option value="м.пог.">м.пог.</option>
+                            <option value="шт.">шт.</option>
+                            <option value="м³">м³</option>
+                            <option value="т">т</option>
+                            <option value="иное">иное</option>
+                        </select>
+                        <input type="text" id="restoration-custom-units" class="w-full px-3 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 hidden" placeholder="Введите свою единицу">
+                    </div>
+                </div>
+                <div class="mt-6 flex flex-col gap-2">
+                    <button id="undo-restoration-btn" class="px-8 py-3 bg-yellow-500 text-white font-semibold rounded-full shadow-lg hover:bg-yellow-600 transition duration-300 transform hover:scale-105">
+                        Отменить последнее действие
+                    </button>
+                    <button id="download-restoration-btn" class="px-8 py-3 bg-green-600 text-white font-semibold rounded-full shadow-lg hover:bg-green-700 transition duration-300 transform hover:scale-105">
+                        Скачать схему благоустройства
+                    </button>
+                    <button id="back-to-step-4-btn" class="px-8 py-3 bg-gray-500 text-white font-semibold rounded-full shadow-lg hover:bg-gray-600 transition duration-300 transform hover:scale-105">
+                        Назад к плану стройплощадки
+                    </button>
+                    <button id="step-5-to-6-btn" class="px-8 py-3 bg-green-600 text-white font-semibold rounded-full shadow-lg hover:bg-green-700 transition duration-300 transform hover:scale-105">
+                        Перейти к оформлению графика
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Шаг 6: График производства работ -->
+    <div id="step-6" class="step-container w-full max-w-7xl">
+        <h1 class="text-3xl font-bold mb-6 text-gray-800">Шаг 6: График производства работ</h1>
+        <div id="schedule-container" class="schedule-table-container">
+            <div class="header">График производства работ</div>
+            <table id="works-schedule-table">
+                <thead>
+                    <tr>
+                        <th>№</th>
+                        <th>Наименование работ</th>
+                        <!-- НОВЫЙ СТОЛБЕЦ: Объем работ -->
+                        <th>Объём работ</th>
+                        <th>Начало работ</th>
+                        <th>Окончание работ</th>
+                    </tr>
+                </thead>
+                <tbody id="works-schedule-body">
+                    <!-- Строки будут добавляться динамически с помощью JS -->
+                </tbody>
+            </table>
+        </div>
+        <div class="mt-8 text-center">
+            <button id="download-schedule-btn" class="bg-green-500 text-white font-bold py-3 px-8 rounded-full shadow-lg hover:bg-green-600 focus:outline-none focus:ring-4 focus:ring-green-300 transition duration-300 transform hover:scale-105">
+                Скачать график (PDF)
+            </button>
+        </div>
+        <div class="mt-6 flex flex-col gap-2">
+             <button id="back-to-step-5-btn" class="px-8 py-3 bg-gray-500 text-white font-semibold rounded-full shadow-lg hover:bg-gray-600 transition duration-300 transform hover:scale-105">
+                    Назад к схеме благоустройства
+            </button>
+        </div>
+    </div>
+
+    <!-- Модальное окно для сообщений -->
+    <div id="message-modal" class="fixed inset-0 bg-gray-900 bg-opacity-50 flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-xl text-center">
+            <p id="modal-text" class="text-gray-800 font-semibold mb-4"></p>
+            <button id="modal-close-btn" class="px-6 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Закрыть</button>
+        </div>
+    </div>
+    
+    <script>
+        // Инициализация переменных
+        let map1;
+        let drawnAreaImage = null;
+        let workScheduleData = []; // Глобальная переменная для данных графика
+
+        const step1 = document.getElementById('step-1');
+        const step2 = document.getElementById('step-2');
+        const step3 = document.getElementById('step-3');
+        const step4 = document.getElementById('step-4');
+        const step5 = document.getElementById('step-5');
+        const step6 = document.getElementById('step-6');
+
+        const captureMapBtn = document.getElementById('capture-map-btn');
+        const uploadScreenshotInput = document.getElementById('upload-screenshot-input');
+        
+        const drawingCanvas = document.getElementById('drawing-canvas');
+        const restorationCanvas = document.getElementById('restoration-canvas');
+        const constructionSelect = document.getElementById('construction-select');
+        const earthworksSelect = document.getElementById('earthworks-select');
+        const fencesSelect = document.getElementById('fences-select');
+        const fenceTypePanel = document.getElementById('fence-type-panel');
+        const fenceTypeSelect = document.getElementById('fence-type-select');
+        const otherCustomPanel = document.getElementById('other-custom-panel');
+        const customNameInput = document.getElementById('custom-name-input');
+        const saveCustomBtn = document.getElementById('save-custom-btn');
+
+        const step2To3Btn = document.getElementById('step-2-to-3-btn');
+        const backToStep1Btn = document.getElementById('back-to-step-1-btn');
+        const backToStep2Btn = document.getElementById('back-to-step-2-btn');
+        const step3To4Btn = document.getElementById('step-3-to-4-btn');
+        const backToStep3Btn = document.getElementById('back-to-step-3-btn');
+        const downloadBtn = document.getElementById('download-btn');
+        const undoBtn = document.getElementById('undo-btn');
+        const undoRestorationBtn = document.getElementById('undo-restoration-btn');
+
+        const companyNameInput = document.getElementById('company-name-input');
+        const signatoryInput = document.getElementById('signatory-input');
+
+        const shapeButtons = document.querySelectorAll('.shape-btn');
+        const objectListContainer = document.getElementById('object-list-container');
+
+        const messageModal = document.getElementById('message-modal');
+        const modalText = document.getElementById('modal-text');
+        const modalCloseBtn = document.getElementById('modal-close-btn');
+
+        const downloadRestorationBtn = document.getElementById('download-restoration-btn');
+        const backToStep4Btn = document.getElementById('back-to-step-4-btn');
+        const restorationQuantityInput = document.getElementById('restoration-quantity');
+        const restorationUnitsSelect = document.getElementById('restoration-units');
+        const restorationCustomUnitsInput = document.getElementById('restoration-custom-units');
+        
+        const step5To6Btn = document.getElementById('step-5-to-6-btn');
+        const backToStep5Btn = document.getElementById('back-to-step-5-btn');
+        const downloadScheduleBtn = document.getElementById('download-schedule-btn');
+
+        // Переменные для рисования на canvas
+        let ctx;
+        let currentPath = [];
+        let drawnShapes = []; // Для основного плана
+        let restorationShapes = []; // Для плана восстановления
+        let currentShapeType = 'polygon';
+        let currentWorkObject = null; // Новый объект для хранения информации о выбранной работе
+        let isDrawing = false;
+        
+        // База данных объектов с обновленными яркими цветами
+        const allObjects = [
+            { group: 'Строительные работы', name: 'Строительные леса', color: '#ff6600' },
+            { group: 'Строительные работы', name: 'Бытовые строения', color: '#3366ff' },
+            { group: 'Строительные работы', name: 'Складские строения', color: '#00cc66' },
+            { group: 'Строительные работы', name: 'Площадки для складирования', color: '#ffcc00' },
+            { group: 'Строительные работы', name: 'Контейнер', color: '#e60073' },
+            { group: 'Строительные работы', name: 'Мобильный туалет', color: '#a300e6' },
+            { group: 'Строительные работы', name: 'Коммуникации', color: '#00ccff' },
+            { group: 'Земляные работы', name: 'Усиление фундаментов', color: '#b30000' },
+            { group: 'Земляные работы', name: 'Строительство коллектора', color: '#00e699' },
+            { group: 'Земляные работы', name: 'Установка свай', color: '#99cc00' },
+            { group: 'Земляные работы', name: 'Установка ограждений', color: '#ff0066' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для теплосети', color: '#ff9900' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для водопровода', color: '#0099e6' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для канализации', color: '#6633ff' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для водостока', color: '#993300' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для электрокабеля', color: '#ffcc33' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для газопровода', color: '#ff6666' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для телефонной канализации', color: '#996633' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для водовыпуска', color: '#00b3b3' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для АСУиД', color: '#6600cc' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи кабельной канализации для телевидения', color: '#cc33ff' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для кабеля наружного освещения', color: '#663333' },
+            { group: 'Земляные работы', name: 'Раскопка траншеи для дренажа', color: '#339966' },
+            { group: 'Земляные работы', name: 'Раскопка котлована для врезки', color: '#ff0000' },
+            { group: 'Земляные работы', name: 'Раскопка котлована для опор ЛЭП', color: '#cc00cc' },
+            { group: 'Земляные работы', name: 'Раскопка котлована для камеры', color: '#00e673' },
+            { group: 'Земляные работы', name: 'Раскопка котлована под рекламный щит', color: '#9966ff' },
+            { group: 'Земляные работы', name: 'Раскопка котлована для опор наружного освещения', color: '#666666' },
+            { group: 'Земляные работы', name: 'Раскопка котлована для закрытой прокладки', color: '#000000' },
+            { group: 'Земляные работы', name: 'Раскопка котлована для колодца', color: '#00b3e6' },
+            { group: 'Земляные работы', name: 'Археологическая раскопка', color: '#ff4d4d' },
+            { group: 'Земляные работы', name: 'Бурение скважин', color: '#b35900' },
+            { group: 'Земляные работы', name: 'Устройство шурфов', color: '#8c8c8c' },
+            { group: 'Земляные работы', name: 'Планировка грунта', color: '#ff8000' },
+            { group: 'Земляные работы', name: 'Восстановление нарушенного благоустройства', color: '#4d9900' },
+            { group: 'Земляные работы', name: 'Разработка грунта', color: '#cc9966' },
+            { group: 'Земляные работы', name: 'Разработка котлована', color: '#3399ff' },
+            { group: 'Земляные работы', name: 'Иные типы работ', color: 'custom' },
+            { 
+                group: 'Ограждения', name: 'Сигнальное ограждение', color: '#ffff33', 
+                types: ['1АП', '1АН(1)', '1АН(2)', '1БП', '1БН(1)', '1БН(2)', '1БН(3)', '1ВП', '1ВН(1)', '1ВН(2)'] 
+            },
+            { 
+                group: 'Ограждения', name: 'Защитное ограждение', color: '#ff3300', 
+                types: ['2АП', '2АН(1)', '2АН(2)', '2БП', '2БН(1)', '2БН(2)', '2ВП'] 
+            },
+            { 
+                group: 'Ограждения', name: 'Защитно охранное ограждение', color: '#ff00ff', 
+                types: ['3АП', '3АН', '3БП', '3БН(1)', '3БН(2)', '3БН(3)', '3ВП', '3ГП'] 
+            },
+        ];
+
+        const unitsList = ['м²', 'м.пог.', 'шт.', 'м³', 'т', 'кв.м', 'пог.м', 'иное'];
+
+
+        // Функция для отображения сообщений
+        function showMessage(text) {
+            modalText.textContent = text;
+            messageModal.style.display = 'flex';
+        }
+
+        // Функция для переключения шагов
+        function showStep(stepNumber) {
+            document.querySelectorAll('.step-container').forEach(step => {
+                step.classList.remove('active-step');
+            });
+            document.getElementById(`step-${stepNumber}`).classList.add('active-step');
+        }
+
+        // Обработчик закрытия модального окна
+        modalCloseBtn.addEventListener('click', () => {
+            messageModal.style.display = 'none';
+        });
+
+        // Функция для перерисовки всех нарисованных фигур
+        function redraw(canvasId, shapesToDraw, customColor = null) {
+            const canvas = document.getElementById(canvasId);
+            const ctx = canvas.getContext('2d');
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (drawnAreaImage) {
+                ctx.drawImage(drawnAreaImage, 0, 0, canvas.width, canvas.height);
+            }
+
+            shapesToDraw.forEach(shape => {
+                const drawColor = customColor || shape.work.color;
+                ctx.strokeStyle = drawColor;
+                ctx.fillStyle = drawColor + '33';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                if (shape.type === 'polygon' || shape.type === 'polyline') {
+                    shape.path.forEach((point, index) => {
+                        if (index === 0) {
+                            ctx.moveTo(point.x, point.y);
+                        } else {
+                            ctx.lineTo(point.x, point.y);
+                        }
+                    });
+                    if (shape.type === 'polygon') {
+                        ctx.closePath();
+                        ctx.fill();
+                    }
+                    ctx.stroke();
+                } else if (shape.type === 'marker') {
+                    ctx.fillStyle = drawColor;
+                    ctx.beginPath();
+                    ctx.arc(shape.path[0].x, shape.path[0].y, 5, 0, 2 * Math.PI);
+                    ctx.fill();
+                }
+            });
+        }
+        
+        // ========================
+        // Инициализация Шага 1
+        // ========================
+        window.onload = function() {
+            map1 = L.map('map').setView([55.7558, 37.6173], 12);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+                crossOrigin: ''
+            }).addTo(map1);
+        };
+
+        // Обработчик кнопки "Сделать снимок карты"
+        captureMapBtn.addEventListener('click', async () => {
+            showMessage('Создаем снимок...');
+            
+            try {
+                const imageData = await new Promise((resolve, reject) => {
+                    html2canvas(document.getElementById('map'), { useCORS: true }).then(canvasSnapshot => {
+                        const dataUrl = canvasSnapshot.toDataURL();
+                        if (dataUrl.length < 1000) { 
+                            reject(new Error('Снимок пуст. Пожалуйста, попробуйте еще раз.'));
+                        } else {
+                            resolve(dataUrl);
+                        }
+                    }).catch(err => reject(err));
+                });
+                
+                drawnAreaImage = new Image();
+                drawnAreaImage.src = imageData;
+                
+                await new Promise(resolve => {
+                    drawnAreaImage.onload = () => resolve();
+                    drawnAreaImage.onerror = () => reject(new Error('Не удалось загрузить изображение снимка.'));
+                });
+
+                showStep(2);
+                initializeDrawingCanvas('drawing-canvas');
+                showMessage('Готово! Теперь вы можете рисовать на снимке.');
+                setTimeout(() => messageModal.style.display = 'none', 2000);
+
+            } catch (error) {
+                console.error('Ошибка при создании снимка:', error);
+                showMessage('Произошла ошибка при создании снимка: ' + error.message);
+            }
+        });
+
+        // Обработчик загрузки своего снимка
+        uploadScreenshotInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = async (event) => {
+                    showMessage('Загружаем изображение...');
+                    try {
+                        drawnAreaImage = new Image();
+                        drawnAreaImage.src = event.target.result;
+                        await new Promise(resolve => {
+                            drawnAreaImage.onload = () => resolve();
+                            drawnAreaImage.onerror = () => reject(new Error('Не удалось загрузить изображение.'));
+                        });
+
+                        showStep(2);
+                        initializeDrawingCanvas('drawing-canvas');
+                        showMessage('Готово! Теперь вы можете рисовать на вашем снимке.');
+                        setTimeout(() => messageModal.style.display = 'none', 2000);
+                    } catch (error) {
+                        console.error('Ошибка при загрузке изображения:', error);
+                        showMessage('Произошла ошибка при загрузке изображения: ' + error.message);
+                    }
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+        // ========================
+        // Инициализация Canvas и логика рисования для основного плана
+        // ========================
+        function initializeDrawingCanvas(canvasId) {
+            const canvas = document.getElementById(canvasId);
+            ctx = canvas.getContext('2d');
+            
+            canvas.width = drawnAreaImage.width;
+            canvas.height = drawnAreaImage.height;
+
+            redraw(canvasId, drawnShapes);
+
+            canvas.onmousedown = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+                const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+
+                if (!currentWorkObject) {
+                    showMessage('Пожалуйста, выберите тип объекта перед рисованием.');
+                    return;
+                }
+                
+                if (currentShapeType === 'marker') {
+                    drawnShapes.push({
+                        type: currentShapeType,
+                        work: currentWorkObject,
+                        path: [{ x, y }]
+                    });
+                    redraw(canvasId, drawnShapes);
+                } else {
+                    currentPath.push({ x, y });
+                    isDrawing = true;
+                }
+            };
+
+            canvas.onmousemove = (e) => {
+                if (isDrawing && currentPath.length > 0) {
+                    const rect = canvas.getBoundingClientRect();
+                    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+                    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+                    
+                    redraw(canvasId, drawnShapes);
+
+                    ctx.strokeStyle = currentWorkObject.color;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    currentPath.forEach((point, index) => {
+                        if (index === 0) {
+                            ctx.moveTo(point.x, point.y);
+                        } else {
+                            ctx.lineTo(point.x, point.y);
+                        }
+                    });
+                    ctx.stroke();
+
+                    ctx.strokeStyle = currentWorkObject.color;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(currentPath[currentPath.length - 1].x, currentPath[currentPath.length - 1].y);
+                    ctx.lineTo(x, y);
+                    ctx.stroke();
+                }
+            };
+
+            canvas.ondblclick = (e) => {
+                if (currentShapeType === 'polygon' && currentPath.length >= 3) {
+                    drawnShapes.push({
+                        type: currentShapeType,
+                        work: currentWorkObject,
+                        path: currentPath
+                    });
+                    currentPath = [];
+                    isDrawing = false;
+                    redraw(canvasId, drawnShapes);
+                } else if (currentShapeType === 'polyline' && currentPath.length >= 2) {
+                     drawnShapes.push({
+                        type: currentShapeType,
+                        work: currentWorkObject,
+                        path: currentPath
+                    });
+                    currentPath = [];
+                    isDrawing = false;
+                    redraw(canvasId, drawnShapes);
+                }
+            };
+        }
+
+        // ========================
+        // Инициализация Canvas и логика рисования для плана восстановления
+        // ========================
+        function initializeRestorationCanvas(canvasId) {
+            const canvas = document.getElementById(canvasId);
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = drawnAreaImage.width;
+            canvas.height = drawnAreaImage.height;
+
+            // Задаем фиксированный объект для восстановления
+            const restorationObject = allObjects.find(obj => obj.name === 'Восстановление нарушенного благоустройства');
+
+            // Перерисовываем канвас с новым цветом и пустым массивом
+            redraw(canvasId, restorationShapes, restorationObject.color);
+            
+            // Настройка логики рисования только для полигона
+            canvas.onmousedown = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+                const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+                currentPath.push({ x, y });
+                isDrawing = true;
+            };
+
+            canvas.onmousemove = (e) => {
+                if (isDrawing && currentPath.length > 0) {
+                    const rect = canvas.getBoundingClientRect();
+                    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+                    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+                    
+                    redraw(canvasId, restorationShapes, restorationObject.color);
+
+                    ctx.strokeStyle = restorationObject.color;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    currentPath.forEach((point, index) => {
+                        if (index === 0) {
+                            ctx.moveTo(point.x, point.y);
+                        } else {
+                            ctx.lineTo(point.x, point.y);
+                        }
+                    });
+                    ctx.stroke();
+
+                    ctx.strokeStyle = restorationObject.color;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(currentPath[currentPath.length - 1].x, currentPath[currentPath.length - 1].y);
+                    ctx.lineTo(x, y);
+                    ctx.stroke();
+                }
+            };
+
+            canvas.ondblclick = (e) => {
+                if (currentPath.length >= 3) {
+                    restorationShapes.push({
+                        type: 'polygon',
+                        work: restorationObject,
+                        path: currentPath
+                    });
+                    currentPath = [];
+                    isDrawing = false;
+                    redraw(canvasId, restorationShapes, restorationObject.color);
+                }
+            };
+        }
+
+        // ========================
+        // Обработчики кнопок
+        // ========================
+        
+        // Кнопки выбора фигуры
+        shapeButtons.forEach(button => {
+            button.addEventListener('click', () => {
+                currentShapeType = button.dataset.shape;
+                showMessage(`Выбрана фигура: ${button.textContent.trim()}`);
+                setTimeout(() => messageModal.style.display = 'none', 1000);
+            });
+        });
+
+        // Кнопка отмены
+        undoBtn.addEventListener('click', () => {
+            if (drawnShapes.length > 0) {
+                drawnShapes.pop();
+                redraw('drawing-canvas', drawnShapes);
+            } else {
+                showMessage('Нет объектов для отмены.');
+                setTimeout(() => messageModal.style.display = 'none', 2000);
+            }
+        });
+        
+        // Кнопка отмены для плана восстановления
+        undoRestorationBtn.addEventListener('click', () => {
+            if (restorationShapes.length > 0) {
+                restorationShapes.pop();
+                redraw('restoration-canvas', restorationShapes, '#00e600');
+            } else {
+                showMessage('Нет объектов для отмены.');
+                setTimeout(() => messageModal.style.display = 'none', 2000);
+            }
+        });
+
+        // Кнопка перехода к шагу 3
+        step2To3Btn.addEventListener('click', () => {
+            if (drawnShapes.length === 0) {
+                showMessage('Пожалуйста, нарисуйте хотя бы один объект перед тем, как переходить к следующему шагу.');
+                return;
+            }
+            showStep(3);
+            renderObjectList();
+        });
+
+        // Кнопка перехода к шагу 4
+        step3To4Btn.addEventListener('click', () => {
+            showStep(4);
+        });
+
+        // Кнопка назад к шагу 3
+        backToStep3Btn.addEventListener('click', () => {
+            showStep(3);
+        });
+        
+        // Кнопка назад к шагу 4 (из 5-го шага)
+        backToStep4Btn.addEventListener('click', () => {
+            showStep(4);
+        });
+
+        // Кнопка назад к шагу 2
+        backToStep2Btn.addEventListener('click', () => {
+            showStep(2);
+            drawnShapes = [];
+            currentPath = [];
+        });
+
+        // Кнопка назад к шагу 1
+        backToStep1Btn.addEventListener('click', () => {
+            showStep(1);
+            drawnShapes = [];
+            currentPath = [];
+        });
+
+        // Кнопка скачивания на Шаге 4
+        downloadBtn.addEventListener('click', async () => {
+            await downloadPlanWithLegend();
+            showStep(5);
+            initializeRestorationCanvas('restoration-canvas');
+        });
+
+        // Функция для создания безопасных ID из названий
+        function sanitizeId(name) {
+            return name.replace(/[^a-zA-Z0-9А-Яа-я]/g, '_');
+        }
+
+        // Функция для скачивания с легендой и штампом
+        async function downloadPlanWithLegend() {
+            showMessage('Генерируем изображение для скачивания...');
+
+            // Получаем данные для легенды
+            const uniqueObjects = Array.from(new Set(drawnShapes.map(shape => `${shape.work.color}|${shape.work.name}`)))
+                .map(item => {
+                    const [color, name] = item.split('|');
+                    const safeId = sanitizeId(name);
+                    const quantityElement = document.getElementById(`quantity-${safeId}`);
+                    const unitsElement = document.getElementById(`units-${safeId}`);
+                    const customUnitsElement = document.getElementById(`custom-units-${safeId}`);
+
+                    const quantity = quantityElement ? quantityElement.value || 'н/д' : 'н/д';
+                    let units = unitsElement ? unitsElement.value : '';
+                    
+                    if (units === 'иное' && customUnitsElement) {
+                        units = customUnitsElement.value || '';
+                    }
+
+                    return { color, name, quantity, units };
+                });
+
+            // Получаем данные для штампа
+            const companyName = companyNameInput.value || 'Название компании';
+            const signatory = signatoryInput.value || 'Должность ФИО';
+
+            const newCanvas = document.createElement('canvas');
+            const newCtx = newCanvas.getContext('2d');
+            
+            // Вычисляем размеры легенды и штампа
+            const legendPadding = 20; 
+            const stampPadding = 20;
+            const legendTextSize = 14;
+            const stampTextSize = 14;
+            const legendBlockWidth = 400;
+            const stampBlockWidth = 350;
+            const contentAreaHeight = Math.max(
+                (uniqueObjects.length * (legendTextSize + 10)) + 60,
+                150
+            );
+
+            newCanvas.width = drawingCanvas.width;
+            newCanvas.height = drawingCanvas.height + contentAreaHeight;
+
+            // 1. Рисуем основное изображение с планом
+            newCtx.drawImage(drawingCanvas, 0, 0);
+
+            // 2. Рисуем единый фон для легенды и штампа
+            newCtx.fillStyle = '#ffffff';
+            newCtx.fillRect(0, drawingCanvas.height, newCanvas.width, contentAreaHeight);
+
+            // 3. Рисуем легенду
+            let legendX = legendPadding;
+            let legendY = drawingCanvas.height + legendPadding;
+            
+            newCtx.font = `${legendTextSize}px Inter`;
+            newCtx.fillStyle = '#1f2937';
+            newCtx.fillText('Обозначения и объемы:', legendX, legendY);
+            
+            legendY += legendPadding;
+            
+            uniqueObjects.forEach((item, index) => {
+                newCtx.fillStyle = item.color;
+                newCtx.fillRect(legendX, legendY + (index * 30) - 10, 20, 15);
+                
+                newCtx.font = `${legendTextSize}px Inter`;
+                newCtx.fillStyle = '#1f2937';
+                const text = `${item.name}: ${item.quantity} ${item.units}`;
+                newCtx.fillText(text, legendX + 30, legendY + (index * 30));
+            });
+            
+            // 4. Рисуем штамп
+            const stampX = drawingCanvas.width - stampBlockWidth - stampPadding;
+            const stampY = drawingCanvas.height + stampPadding;
+            const signatureY = stampY + 90;
+
+            newCtx.fillStyle = '#000000';
+            newCtx.font = 'bold 16px Inter';
+            newCtx.fillText('Утверждаю', stampX, stampY);
+            
+            newCtx.font = `${stampTextSize}px Inter`;
+            newCtx.fillText(companyNameInput.value || 'Название компании', stampX, stampY + 25);
+            newCtx.fillText(signatoryInput.value || 'Должность ФИО', stampX, stampY + 50);
+
+            newCtx.beginPath();
+            newCtx.moveTo(stampX, signatureY);
+            newCtx.lineTo(stampX + stampBlockWidth - 2 * stampPadding, signatureY);
+            newCtx.stroke();
+            
+            newCtx.fillText('М.П.', stampX + stampBlockWidth - 2 * stampPadding - 40, signatureY + 20);
+
+            // Генерируем изображение и скачиваем
+            const link = document.createElement('a');
+            link.download = 'stroyploshadka-plan.png';
+            link.href = newCanvas.toDataURL('image/png');
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            showMessage('Изображение успешно скачано!');
+            setTimeout(() => {
+                messageModal.style.display = 'none';
+            }, 2000);
+        }
+        
+        // Кнопка скачивания на Шаге 5
+        downloadRestorationBtn.addEventListener('click', () => {
+            downloadRestorationPlan('restoration-canvas');
+        });
+        
+        async function downloadRestorationPlan(canvasId) {
+            showMessage('Генерируем схему благоустройства...');
+
+            const canvas = document.getElementById(canvasId);
+
+            const quantity = restorationQuantityInput.value || 'н/д';
+            let units = restorationUnitsSelect.value;
+            if (units === 'иное') {
+                units = restorationCustomUnitsInput.value || '';
+            }
+            
+            const uniqueObject = { 
+                color: '#00e600', 
+                name: 'Восстановление благоустройства', 
+                quantity: quantity, 
+                units: units 
+            };
+            
+            const newCanvas = document.createElement('canvas');
+            const newCtx = newCanvas.getContext('2d');
+            
+            const legendPadding = 20; 
+            const stampPadding = 20;
+            const legendTextSize = 14;
+            const stampTextSize = 14;
+            const legendBlockWidth = 400;
+            const stampBlockWidth = 350;
+            const contentAreaHeight = 150;
+
+            newCanvas.width = canvas.width;
+            newCanvas.height = canvas.height + contentAreaHeight;
+            
+            // 1. Рисуем основное изображение с планом
+            newCtx.drawImage(canvas, 0, 0);
+
+            // 2. Рисуем единый фон для легенды и штампа
+            newCtx.fillStyle = '#ffffff';
+            newCtx.fillRect(0, canvas.height, newCanvas.width, contentAreaHeight);
+            
+            // 3. Рисуем легенду
+            let legendX = legendPadding;
+            let legendY = canvas.height + legendPadding;
+            
+            newCtx.font = `${legendTextSize}px Inter`;
+            newCtx.fillStyle = '#1f2937';
+            newCtx.fillText('Обозначения и объемы:', legendX, legendY);
+            
+            legendY += legendPadding;
+            
+            newCtx.fillStyle = uniqueObject.color;
+            newCtx.fillRect(legendX, legendY - 10, 20, 15);
+            
+            newCtx.font = `${legendTextSize}px Inter`;
+            newCtx.fillStyle = '#1f2937';
+            const text = `${uniqueObject.name}: ${uniqueObject.quantity} ${uniqueObject.units}`;
+            newCtx.fillText(text, legendX + 30, legendY);
+            
+            // 4. Рисуем штамп (аналогично Шагу 4)
+            const stampX = canvas.width - stampBlockWidth - stampPadding;
+            const stampY = canvas.height + stampPadding;
+            const signatureY = stampY + 90;
+
+            newCtx.fillStyle = '#000000';
+            newCtx.font = 'bold 16px Inter';
+            newCtx.fillText('Утверждаю', stampX, stampY);
+            
+            newCtx.font = `${stampTextSize}px Inter`;
+            newCtx.fillText(companyNameInput.value || 'Название компании', stampX, stampY + 25);
+            newCtx.fillText(signatoryInput.value || 'Должность ФИО', stampX, stampY + 50);
+
+            newCtx.beginPath();
+            newCtx.moveTo(stampX, signatureY);
+            newCtx.lineTo(stampX + stampBlockWidth - 2 * stampPadding, signatureY);
+            newCtx.stroke();
+            
+            newCtx.fillText('М.П.', stampX + stampBlockWidth - 2 * stampPadding - 40, signatureY + 20);
+
+            const link = document.createElement('a');
+            link.download = 'stroyploshadka-restoration-plan.png';
+            link.href = newCanvas.toDataURL('image/png');
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            showMessage('Схема благоустройства успешно скачана!');
+            setTimeout(() => messageModal.style.display = 'none', 2000);
+        }
+
+        // ========================
+        // Логика выпадающих списков
+        // ========================
+
+        // Функция для заполнения выпадающих списков
+        function populateObjectSelects() {
+            const constructionObjects = allObjects.filter(obj => obj.group === 'Строительные работы');
+            const earthworksObjects = allObjects.filter(obj => obj.group === 'Земляные работы');
+            const fencesObjects = allObjects.filter(obj => obj.group === 'Ограждения');
+
+            // Заполняем список для Строительных работ
+            constructionObjects.forEach(obj => {
+                const option = document.createElement('option');
+                option.value = obj.name;
+                option.textContent = obj.name;
+                constructionSelect.appendChild(option);
+            });
+            // Заполняем список для Земляных работ
+            earthworksObjects.forEach(obj => {
+                const option = document.createElement('option');
+                option.value = obj.name;
+                option.textContent = obj.name;
+                earthworksSelect.appendChild(option);
+            });
+            // Заполняем список для Ограждений
+            fencesObjects.forEach(obj => {
+                const option = document.createElement('option');
+                option.value = obj.name;
+                option.textContent = obj.name;
+                fencesSelect.appendChild(option);
+            });
+        }
+        
+        // Функция для сброса других списков
+        function resetSelects(activeSelect) {
+            [constructionSelect, earthworksSelect, fencesSelect].forEach(select => {
+                if (select !== activeSelect) {
+                    select.selectedIndex = -1; // Сбрасываем выбор
+                }
+            });
+        }
+        
+        // Обработчик изменения выбора в списках
+        [constructionSelect, earthworksSelect, fencesSelect].forEach(select => {
+            select.addEventListener('change', (e) => {
+                resetSelects(e.target);
+                const name = e.target.value;
+                const selectedObject = allObjects.find(obj => obj.name === name);
+
+                // Если выбран вид ограждения, показываем второй список
+                if (e.target.id === 'fences-select' && selectedObject?.types) {
+                    populateFenceTypes(selectedObject.types);
+                    fenceTypePanel.classList.remove('hidden');
+                    // Устанавливаем текущий объект на основе выбранного вида ограждения и его первого типа
+                    const fullObjectName = `${selectedObject.name} ${selectedObject.types[0]}`;
+                    currentWorkObject = {...selectedObject, name: fullObjectName};
+                } else {
+                    fenceTypePanel.classList.add('hidden');
+                    otherCustomPanel.classList.add('hidden');
+                    currentWorkObject = selectedObject;
+                    showMessage(`Выбран объект: ${selectedObject.name}`);
+                }
+                
+                // Сброс кастомной панели, если выбран не 'иные'
+                if (selectedObject.color !== 'custom') {
+                    otherCustomPanel.classList.add('hidden');
+                }
+            });
+        });
+
+        // Функция для заполнения списка типов ограждений
+        function populateFenceTypes(types) {
+            fenceTypeSelect.innerHTML = '';
+            types.forEach(type => {
+                const option = document.createElement('option');
+                option.value = type;
+                option.textContent = type;
+                fenceTypeSelect.appendChild(option);
+            });
+            // Устанавливаем текущий объект после заполнения списка
+            updateCurrentObjectName();
+        }
+        
+        // Обработчик выбора типа ограждения
+        fenceTypeSelect.addEventListener('change', () => {
+            updateCurrentObjectName();
+        });
+
+        // Функция для обновления текущего имени объекта (ограждения)
+        function updateCurrentObjectName() {
+            const selectedFenceName = fencesSelect.options[fencesSelect.selectedIndex].textContent;
+            const selectedFenceType = fenceTypeSelect.value;
+            const selectedObject = allObjects.find(obj => obj.name === selectedFenceName);
+            const fullObjectName = `${selectedFenceName} ${selectedFenceType}`;
+            currentWorkObject = {...selectedObject, name: fullObjectName};
+            showMessage(`Выбрано: ${currentWorkObject.name}`);
+            setTimeout(() => messageModal.style.display = 'none', 1000);
+            redraw('drawing-canvas', drawnShapes);
+        }
+
+        // Обработчик сохранения кастомного названия
+        saveCustomBtn.addEventListener('click', () => {
+            const customName = customNameInput.value.trim();
+            if (customName) {
+                currentWorkObject = {...allObjects.find(obj => obj.color === 'custom'), name: customName};
+                redraw('drawing-canvas', drawnShapes);
+                showMessage(`Выбраны кастомные работы: ${customName}`);
+                otherCustomPanel.classList.add('hidden');
+                customNameInput.value = '';
+                setTimeout(() => messageModal.style.display = 'none', 1000);
+            } else {
+                showMessage('Пожалуйста, введите название работ.');
+            }
+        });
+        
+        restorationUnitsSelect.addEventListener('change', (e) => {
+            if (e.target.value === 'иное') {
+                restorationCustomUnitsInput.classList.remove('hidden');
+            } else {
+                restorationCustomUnitsInput.classList.add('hidden');
+            }
+        });
+
+        // ========================
+        // Логика Шага 3
+        // ========================
+        function renderObjectList() {
+            objectListContainer.innerHTML = '';
+            
+            // Группируем объекты по имени
+            const groupedObjects = drawnShapes.reduce((acc, shape) => {
+                if (!acc[shape.work.name]) {
+                    acc[shape.work.name] = { color: shape.work.color, count: 0 };
+                }
+                acc[shape.work.name].count++;
+                return acc;
+            }, {});
+
+            // Создаем элементы для каждого уникального объекта
+            Object.entries(groupedObjects).forEach(([name, data]) => {
+                const safeId = sanitizeId(name);
+                const objectCard = document.createElement('div');
+                objectCard.className = 'bg-gray-50 p-4 rounded-lg shadow-sm flex flex-col gap-3';
+                objectCard.innerHTML = `
+                    <div class="flex items-center gap-3">
+                        <div class="w-6 h-6 rounded-sm" style="background-color: ${data.color};"></div>
+                        <h4 class="text-lg font-semibold text-gray-800">${name}</h4>
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <label for="quantity-${safeId}" class="text-sm font-medium text-gray-600">Объем:</label>
+                        <input type="number" id="quantity-${safeId}" class="w-full px-3 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Например: 120">
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <label for="units-${safeId}" class="text-sm font-medium text-gray-600">Единицы измерения:</label>
+                        <select id="units-${safeId}" class="w-full p-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 mb-2">
+                            ${unitsList.map(unit => `<option value="${unit}">${unit}</option>`).join('')}
+                        </select>
+                        <input type="text" id="custom-units-${safeId}" class="w-full px-3 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 hidden" placeholder="Введите свою единицу">
+                    </div>
+                `;
+                objectListContainer.appendChild(objectCard);
+                
+                const unitsSelect = document.getElementById(`units-${safeId}`);
+                const customUnitsInput = document.getElementById(`custom-units-${safeId}`);
+
+                unitsSelect.addEventListener('change', (e) => {
+                    if (e.target.value === 'иное') {
+                        customUnitsInput.classList.remove('hidden');
+                    } else {
+                        customUnitsInput.classList.add('hidden');
+                    }
+                });
+            });
+        }
+        
+        // ========================
+        // Логика Шага 6: График работ
+        // ========================
+        
+        // Кнопка перехода к Шагу 6
+        step5To6Btn.addEventListener('click', () => {
+            prepareWorkSchedule();
+            showStep(6);
+        });
+
+        // Кнопка назад к Шагу 5
+        backToStep5Btn.addEventListener('click', () => {
+            showStep(5);
+        });
+
+        // Функция подготовки данных для графика
+        function prepareWorkSchedule() {
+            // Создаем уникальный список работ на основе нарисованных объектов
+            const uniqueWorks = Array.from(new Set(drawnShapes.map(shape => JSON.stringify({
+                name: shape.work.name,
+                group: shape.work.group
+            }))))
+                .map(item => JSON.parse(item));
+
+            workScheduleData = uniqueWorks.map((work, index) => {
+                let workType = work.name;
+                // Добавляем префикс в зависимости от группы
+                if (work.group === 'Строительные работы' || work.group === 'Ограждения') {
+                    workType = `Установка ${work.name.toLowerCase()}`;
+                }
+
+                // Получаем объем и единицы из полей на Шаге 3
+                const safeId = sanitizeId(work.name);
+                const quantityElement = document.getElementById(`quantity-${safeId}`);
+                const unitsElement = document.getElementById(`units-${safeId}`);
+                const customUnitsElement = document.getElementById(`custom-units-${safeId}`);
+                
+                let volume = quantityElement ? quantityElement.value || '' : '';
+                let units = unitsElement ? unitsElement.value : '';
+                
+                if (units === 'иное' && customUnitsElement) {
+                    units = customUnitsElement.value || '';
+                }
+                
+                return {
+                    id: index,
+                    workType: workType,
+                    volume: volume,
+                    units: units,
+                    startDate: '',
+                    endDate: ''
+                };
+            });
+            
+            // Добавляем работу по восстановлению, если она была нарисована
+            if (restorationShapes.length > 0) {
+                const restorationWork = allObjects.find(obj => obj.name === 'Восстановление нарушенного благоустройства');
+                
+                const restorationVolume = restorationQuantityInput.value || '';
+                let restorationUnits = restorationUnitsSelect.value || '';
+                if (restorationUnits === 'иное' && restorationCustomUnitsInput) {
+                    restorationUnits = restorationCustomUnitsInput.value || '';
+                }
+
+                workScheduleData.push({
+                    id: workScheduleData.length,
+                    workType: restorationWork.name,
+                    volume: restorationVolume,
+                    units: restorationUnits,
+                    startDate: '',
+                    endDate: ''
+                });
+            }
+
+            renderWorkSchedule();
+        }
+
+        /**
+         * Converts a date string from YYYY-MM-DD format to DD.MM.YYYY format.
+         * @param {string} dateString - The date string in 'YYYY-MM-DD' format.
+         * @returns {string} The formatted date string in 'DD.MM.YYYY' format or an empty string if the input is invalid.
+         */
+        function formatDateForDisplay(dateString) {
+            if (!dateString) return '';
+            const parts = dateString.split('-');
+            if (parts.length === 3) {
+                return `${parts[2]}.${parts[1]}.${parts[0]}`;
+            }
+            return dateString;
+        }
+
+        // Функция для отображения таблицы графика
+        function renderWorkSchedule() {
+            const tableBody = document.getElementById('works-schedule-body');
+            tableBody.innerHTML = ''; 
+
+            workScheduleData.forEach((work, index) => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${index + 1}.</td>
+                    <td><input type="text" value="${work.workType}" data-id="${work.id}" data-field="workType" class="w-full p-2 border-none bg-transparent"></td>
+                    <td><input type="text" value="${work.volume} ${work.units}" readonly class="w-full p-2 border-none bg-transparent text-center font-bold"></td>
+                    <td><input type="date" value="${work.startDate}" data-id="${work.id}" data-field="startDate" class="w-full p-2 border-none bg-transparent"></td>
+                    <td><input type="date" value="${work.endDate}" data-id="${work.id}" data-field="endDate" class="w-full p-2 border-none bg-transparent"></td>
+                `;
+                tableBody.appendChild(row);
+            });
+            
+            tableBody.querySelectorAll('input').forEach(input => {
+                input.addEventListener('input', (e) => {
+                    const id = parseInt(e.target.dataset.id);
+                    const field = e.target.dataset.field;
+                    const value = e.target.value;
+                    
+                    workScheduleData = workScheduleData.map(work =>
+                        work.id === id ? { ...work, [field]: value } : work
+                    );
+                });
+            });
+        }
+        
+        // Функция для скачивания графика в виде PDF (размер A4)
+        downloadScheduleBtn.addEventListener('click', async () => {
+            showMessage('Генерируем график для скачивания...');
+
+            // Временная отрисовка таблицы с отформатированными датами
+            const tempContainer = document.createElement('div');
+            tempContainer.innerHTML = `
+                <div id="schedule-container-temp" class="schedule-table-container w-full">
+                    <div class="header">График производства работ</div>
+                    <table id="works-schedule-table-temp">
+                        <thead>
+                            <tr>
+                                <th>№</th>
+                                <th>Наименование работ</th>
+                                <th>Объём работ</th>
+                                <th>Начало работ</th>
+                                <th>Окончание работ</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${workScheduleData.map((work, index) => `
+                                <tr>
+                                    <td>${index + 1}.</td>
+                                    <td>${work.workType}</td>
+                                    <td>${work.volume} ${work.units}</td>
+                                    <td>${formatDateForDisplay(work.startDate)}</td>
+                                    <td>${formatDateForDisplay(work.endDate)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+            document.body.appendChild(tempContainer);
+
+            try {
+                const container = document.getElementById('schedule-container-temp');
+                const canvas = await html2canvas(container, {
+                    scale: 2, // Увеличиваем масштаб для лучшего качества
+                    windowWidth: container.scrollWidth,
+                    windowHeight: container.scrollHeight,
+                    useCORS: true
+                });
+
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF('p', 'mm', 'a4');
+
+                const imgData = canvas.toDataURL('image/png');
+                const imgProps = pdf.getImageProperties(imgData);
+                const pdfWidth = pdf.internal.pageSize.getWidth();
+                const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
+
+                pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+                pdf.save('График_производства_работ.pdf');
+                
+                showMessage('График успешно скачан!');
+                setTimeout(() => messageModal.style.display = 'none', 2000);
+            } catch (error) {
+                console.error('Ошибка при создании PDF графика:', error);
+                showMessage('Произошла ошибка при скачивании графика.');
+            } finally {
+                document.body.removeChild(tempContainer);
+            }
+        });
+
+        // Инициализация выпадающих списков при загрузке
+        populateObjectSelects();
+        
+    </script>
+</body>
+</html>
